@@ -2,7 +2,7 @@
 
 A native Linux port of Halo 3 with a few QoL changes. 
 
-A fork of [aaron-summers/halo-3](#) with a few QoL changes that I personally like that aren't slated to be merged upstream into the main release. 
+A fork of [aaron-summers/halo-3](https://github.com/summers-aaron/halo-3) with a few QoL changes that I personally like that aren't slated to be merged upstream into the main release. 
 
 
 List of divergences:
