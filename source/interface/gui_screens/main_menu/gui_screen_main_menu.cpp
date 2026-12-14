@@ -54,6 +54,13 @@
 #include "interface/user_interface_window_manager.h"
 #include "interface/c_window_manager.h"
 #include "interface/c_gui_list_item_widget.h"
+#include "interface/c_gui_list_widget.h"
+#include "interface/list_widget_definition.h"
+#include "interface/user_interface_data.h"
+#include "interface/gui_screens/start_menu/start_menu_string_ids.h"
+#include "tag_files/tag_groups.h"
+#include "text/ascii_wchar_conversion.h"
+#include "port/sdk/runtime/port_runtime.h"
 #include "interface/gui_screen_pregame_lobby_mapeditor_types.h"
 #include "interface/gui_screens/campaign/campaign_select_difficulty_message.h"
 #include "main/game_preferences_game_setup.h"
@@ -64,6 +71,113 @@ class c_controller_input_message;
 struct s_network_configuration;
 class c_interlocked_long;
 struct _bink_globals;
+
+// Port: the retail main menu offers no way out of the application. Its Leave Game row is disabled outside the alpha
+// build, and on the console it only returns to the dashboard. Append an "EXIT" row after the tag's own rows.
+#define PORT_MAIN_MENU_EXIT_GAME_ID 0x75000000
+#define PORT_MAIN_MENU_EXIT_GAME_HINT_ID 0x75000001
+
+// Keep the tag's rows, disabled elements and column lookups, and answer for one more row
+// (the same shape as c_pc_start_menu_settings_data in start_menu_settings.cpp).
+class c_main_menu_data : public c_gui_tag_datasource
+{
+public:
+    explicit c_main_menu_data(const c_gui_tag_datasource &source) :
+        c_gui_tag_datasource(source), m_native_count(c_gui_tag_datasource::get_current_item_count_internal()),
+        m_display_group(NONE)
+    {
+        for (long i = 0; i < m_native_count; ++i)
+        {
+            if (c_gui_tag_datasource::get_string_id_value(i, STRING_ID(gui, display_group), &m_display_group))
+                break;
+        }
+    }
+
+    virtual long get_current_item_count_internal() { return m_native_count + 1; }
+
+    virtual bool get_string_id_value(long element, long column, long *value)
+    {
+        if (element < m_native_count)
+            return c_gui_tag_datasource::get_string_id_value(element, column, value);
+        if (element != m_native_count)
+            return false;
+        if (column == _main_menu_string_name || column == _start_menu_string_display_name)
+            *value = PORT_MAIN_MENU_EXIT_GAME_ID;
+        else if (column == _start_menu_string_description)
+            *value = PORT_MAIN_MENU_EXIT_GAME_HINT_ID;
+        else if (column == STRING_ID(gui, display_group) && m_display_group != NONE)
+            *value = m_display_group;
+        else
+            return false;
+        return true;
+    }
+
+private:
+    long m_native_count;
+    long m_display_group;
+};
+
+// The retail skin has a slot per native row: extend its last row by one authored row pitch so the port's row is
+// visible. Longer datasources still scroll using the list widget's own rules.
+static void main_menu_add_exit_game_slot(c_gui_list_widget *list)
+{
+    const s_tag_block &slots = list->m_definition.list_items;
+    long count = slots.count;
+    if (count < 2 || list->get_item_count(true) != count || list->get_data()->get_current_item_count() <= count ||
+        list->m_definition.skin_index == NONE)
+        return;
+    const s_list_item_widget_block *rows = (const s_list_item_widget_block *)slots.address;
+    s_list_item_widget_block extra = rows[count - 1];
+    for (int i = 0; i < 2; ++i)
+    {
+        short pitch = extra.core.bounds[i].top - rows[count - 2].core.bounds[i].top;
+        extra.core.bounds[i].top += pitch;
+        extra.core.bounds[i].bottom += pitch;
+    }
+    c_gui_list_item_widget *item = list->get_parent_screen()->create_list_item_widget(&extra);
+    if (!item)
+        return;
+    gui_widget_append_child(list, item);
+    item->set_list_item_index(count);
+    item->initialize(&extra);
+    const s_gui_skin_definition *skin = (const s_gui_skin_definition *)tag_get('skn3', list->m_definition.skin_index);
+    item->create_and_add_children_from_skin_definition(skin, item->m_definition.animation_definition_index,
+                                                       (short)item->get_core_definition()->font);
+}
+
+void c_main_menu_screen_widget::initialize_datasource()
+{
+    c_gui_screen_widget::initialize_datasource();
+    c_gui_list_widget *list = get_child_list_widget(_main_menu_string_main_menu);
+    long index;
+    if (!list || !get_data(list->m_datasource_name, &index))
+        return;
+    c_gui_tag_datasource *tag = static_cast<c_gui_tag_datasource *>(m_datasource[index]);
+    void *memory = user_interface_malloc_tracked(sizeof(c_main_menu_data), 0, 0);
+    if (!memory)
+        return;
+    m_datasource[index] = new (memory) c_main_menu_data(*tag);
+    tag->dispose();
+    tag->~c_gui_tag_datasource();
+    user_interface_free(tag);
+    main_menu_add_exit_game_slot(list);
+}
+
+// The list's text widgets resolve the port's row through the screen, as the Settings screen's do.
+bool c_main_menu_screen_widget::get_string_by_string_id(long string_identifier, c_static_wchar_string<1024> *buffer)
+{
+    if (string_identifier == PORT_MAIN_MENU_EXIT_GAME_ID)
+    {
+        ascii_string_to_wchar_string("EXIT", buffer->m_string, 1024, 0);
+        return true;
+    }
+    if (string_identifier == PORT_MAIN_MENU_EXIT_GAME_HINT_ID)
+    {
+        ascii_string_to_wchar_string("Close the game and return to the desktop.", buffer->m_string, 1024, 0);
+        return true;
+    }
+    return c_gui_screen_widget::get_string_by_string_id(string_identifier, buffer);
+}
 
 // c_gui_screen_widget::handle_dialog_result (inlined)
 static __forceinline bool gui_screen_main_menu_widget_handle_dialog_result(const c_dialog_result_message *message)
@@ -491,6 +605,11 @@ bool c_main_menu_screen_widget::handle_list_item_chosen(const c_controller_input
                     gui_screen_main_menu_ui_clock_get()->exit_start_time = GetTickCount();
                 }
                 handled = true;
+                break;
+            case PORT_MAIN_MENU_EXIT_GAME_ID:
+                // Flush what the title owes (achievements granted in a cinematic) before the process ends.
+                port_exit_flush();
+                port_exit(0);
                 break;
             case _main_menu_string_start_new_campaign:
                 if (!this->m_catalogues_busy)
