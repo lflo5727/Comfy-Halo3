@@ -9,7 +9,7 @@ List of divergences:
 - FOV Slider
 - Centered Crosshair toggle
 - Resizable reticle
-- Exit Game option in menu (WIP)
+- Exit Game option in menu 
 - Tweaking to bots balance (WIP)
 - Anything else I end up thinking of (will update list)
 

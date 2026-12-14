@@ -43,6 +43,9 @@ public:
     virtual bool handle_controller_input_message(const c_controller_input_message *message);
     virtual void update(unsigned long time);
     virtual void post_initialize();
+    // Port: the Exit Game row appended to the list, and the text of its own string IDs.
+    virtual void initialize_datasource();
+    virtual bool get_string_by_string_id(long string_identifier, c_static_wchar_string<1024> *buffer);
     virtual e_gui_location get_gui_location() const { return _gui_location_main_menu; }
     void update_main_menu();
     long mode;

@@ -2152,6 +2152,14 @@ extern "C" void chud_bitmap_widget_draw(long user_index, s_chud_draw_widget_data
 
     s_chud_text_widget *widget = draw->widget;
     chud_apply_widget_animation(draw, &basis, &geometry, &render);
+    // The reticle (the crosshair in the middle of the screen) at the player's size; scaled after the widget's own scale
+    // animation, about its position, so it grows with its bloom and never leaves the aim point.
+    if (placement->anchor == _chud_draw_anchor_crosshair)
+    {
+        const float reticle_scale = (float)port_config_reticle_scale() * 0.01f;
+        geometry.scale.i *= reticle_scale;
+        geometry.scale.j *= reticle_scale;
+    }
     if (widget->flags & (1 << 10))
         render.chud_scalar_output_ef.l *= render.chud_color_outputs[0].l;
     if (!chud_apply_render_data(&render, false))

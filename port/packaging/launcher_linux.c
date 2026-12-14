@@ -2198,264 +2198,6 @@ static int menu_installed(void) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-#define VERSION_LIST_MAX 20
-
-static int g_orig_argc;
-static char **g_orig_argv;
-
-typedef struct {
-    char tags[VERSION_LIST_MAX][64];
-    int  is_pre[VERSION_LIST_MAX];
-    int  count;
-    int  loading;
-    int  done;
-    int  dirty;
-    char pinned[64];
-    char switch_target[64];
-    int  switch_relaunch;
-} VersionState;
-
-static VersionState g_ver;
-
-static const char *version_norm(const char *s) {
-    if (!s) return "";
-    if (s[0] == 'v' || s[0] == 'V') return s + 1;
-    return s;
-}
-
-static int version_eq(const char *a, const char *b) {
-    return strcmp(version_norm(a), version_norm(b)) == 0;
-}
-
-static int find_apprun_path(char *out, size_t cap) {
-    const char *appdir = getenv("APPDIR");
-    if (appdir && appdir[0]) {
-        join_path(out, cap, appdir, "AppRun");
-        if (access(out, X_OK) == 0) return 1;
-    }
-    char probe[PATH_CAP];
-    join_path(probe, sizeof(probe), g_cfg.bin_dir, "../../AppRun");
-    if (access(probe, X_OK) == 0) {
-        snprintf(out, cap, "%s", probe);
-        return 1;
-    }
-    return 0;
-}
-
-static int can_self_switch_version(void) {
-    if (g_cfg.is_flatpak || managed_install()) return 0;
-    const char *appimage = getenv("APPIMAGE");
-    if (!appimage || !appimage[0]) return 0;
-    struct stat st;
-    if (lstat(appimage, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
-    if (access(appimage, W_OK) != 0) return 0;
-    char dir[PATH_CAP];
-    snprintf(dir, sizeof(dir), "%s", appimage);
-    char *slash = strrchr(dir, '/');
-    if (slash) *slash = 0;
-    else snprintf(dir, sizeof(dir), ".");
-    if (access(dir, W_OK | X_OK) != 0) return 0;
-    char apprun[PATH_CAP];
-    return find_apprun_path(apprun, sizeof(apprun));
-}
-
-static void load_pinned_version(void) {
-    g_ver.pinned[0] = 0;
-    char path[PATH_CAP];
-    join_path(path, sizeof(path), g_cfg.data_dir, "pinned_version.txt");
-    char buf[64] = {0};
-    read_small_text_file(path, buf, sizeof(buf));
-    trim_ws(buf);
-    if (buf[0] && strcasecmp(buf, "latest") != 0 && strcasecmp(buf, "auto") != 0) {
-        snprintf(g_ver.pinned, sizeof(g_ver.pinned), "%s", buf);
-    }
-}
-
-static void save_pinned_version(const char *tag) {
-    char path[PATH_CAP];
-    join_path(path, sizeof(path), g_cfg.data_dir, "pinned_version.txt");
-    if (!tag || !tag[0] || strcasecmp(tag, "latest") == 0 || strcasecmp(tag, "auto") == 0) {
-        g_ver.pinned[0] = 0;
-        unlink(path);
-        return;
-    }
-    ensure_dir_recursive(g_cfg.data_dir);
-    FILE *fp = fopen(path, "w");
-    if (fp) {
-        fprintf(fp, "%s\n", tag);
-        fclose(fp);
-    }
-    snprintf(g_ver.pinned, sizeof(g_ver.pinned), "%s", tag);
-}
-
-static int version_is_prerelease_channel(const char *pinned) {
-    return pinned && (strcasecmp(pinned, "prerelease") == 0 || strcasecmp(pinned, "pre") == 0);
-}
-
-static void format_version_pill(char *out, size_t cap, int can_switch) {
-    char base[128];
-    version_tag(base, sizeof(base), g_cfg.local_version);
-    if (can_switch) {
-        if (version_is_prerelease_channel(g_ver.pinned))
-            snprintf(out, cap, "%s (Pre-release)", base);
-        else if (g_ver.pinned[0])
-            snprintf(out, cap, "%s (Pinned)", base);
-        else
-            snprintf(out, cap, "%s", base);
-    } else {
-        snprintf(out, cap, "%s", base);
-    }
-}
-
-static void *version_list_worker(void *arg) {
-    (void)arg;
-    char apprun[PATH_CAP];
-    if (!find_apprun_path(apprun, sizeof(apprun))) {
-        pthread_mutex_lock(&g_ui.lock);
-        g_ver.loading = 0;
-        g_ver.done = 1;
-        g_ver.dirty = 1;
-        pthread_mutex_unlock(&g_ui.lock);
-        return NULL;
-    }
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        pthread_mutex_lock(&g_ui.lock);
-        g_ver.loading = 0;
-        g_ver.done = 1;
-        g_ver.dirty = 1;
-        pthread_mutex_unlock(&g_ui.lock);
-        return NULL;
-    }
-    pid_t pid = fork();
-    if (pid == 0) {
-        close(pipefd[0]);
-        dup2(pipefd[1], STDOUT_FILENO);
-        close(pipefd[1]);
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        char *const argv[] = { apprun, "--list-versions", NULL };
-        execv(apprun, argv);
-        _exit(127);
-    }
-    close(pipefd[1]);
-    char tags[VERSION_LIST_MAX][64];
-    int is_pre[VERSION_LIST_MAX];
-    int count = 0;
-    if (pid > 0) {
-        FILE *fp = fdopen(pipefd[0], "r");
-        if (fp) {
-            char line[128];
-            while (count < VERSION_LIST_MAX && fgets(line, sizeof(line), fp)) {
-                trim_ws(line);
-                if (line[0]) {
-                    char *tab = strchr(line, '\t');
-                    int pre = 0;
-                    if (tab) {
-                        *tab = 0;
-                        trim_ws(line);
-                        pre = (strstr(tab + 1, "pre") != NULL);
-                    }
-                    if (line[0]) {
-                        snprintf(tags[count], sizeof(tags[count]), "%.63s", line);
-                        is_pre[count] = pre;
-                        count++;
-                    }
-                }
-            }
-            fclose(fp);
-        } else {
-            close(pipefd[0]);
-        }
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    } else {
-        close(pipefd[0]);
-    }
-    pthread_mutex_lock(&g_ui.lock);
-    g_ver.count = count;
-    for (int i = 0; i < count; ++i) {
-        snprintf(g_ver.tags[i], sizeof(g_ver.tags[i]), "%s", tags[i]);
-        g_ver.is_pre[i] = is_pre[i];
-    }
-    g_ver.loading = 0;
-    g_ver.done = 1;
-    g_ver.dirty = 1;
-    pthread_mutex_unlock(&g_ui.lock);
-    return NULL;
-}
-
-static void *version_switch_worker(void *arg) {
-    (void)arg;
-    char target[64];
-    pthread_mutex_lock(&g_ui.lock);
-    snprintf(target, sizeof(target), "%s", g_ver.switch_target);
-    g_ver.switch_relaunch = 0;
-    pthread_mutex_unlock(&g_ui.lock);
-
-    char label[128];
-    snprintf(label, sizeof(label), "Switching to %s...", target[0] ? target : "latest");
-    ui_set_status(35, 0, label, "Downloading release and verifying SHA-256 checksum...");
-
-    char apprun[PATH_CAP];
-    int rc = 1;
-    if (find_apprun_path(apprun, sizeof(apprun))) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            setenv("HALO3_DATA_DIR", g_cfg.data_dir, 1);
-            char *const argv[] = { apprun, "--switch-version", target[0] ? target : "latest", NULL };
-            execv(apprun, argv);
-            _exit(127);
-        }
-        if (pid > 0) {
-            g_ui.active_child = pid;
-            int status = 0;
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            g_ui.active_child = 0;
-            if (WIFEXITED(status)) rc = WEXITSTATUS(status);
-        }
-    }
-
-    pthread_mutex_lock(&g_ui.lock);
-    if (rc == 10) {
-        g_ver.switch_relaunch = 1;
-        g_ui.done_ok = 1;
-    } else if (rc == 0) {
-        // Already on that exact version/checksum
-        g_ui.done_ok = 1;
-    } else {
-        g_ui.done_ok = 0;
-    }
-    g_ui.done_flag = 1;
-    pthread_mutex_unlock(&g_ui.lock);
-
-    if (rc == 10) {
-        ui_set_status(100, 0, "Version updated", "Relaunching Halo 3...");
-    } else if (rc == 0) {
-        ui_set_status(0, 0, "Ready to play", "Already running the selected version.");
-    } else {
-        ui_set_status(0, 1, "Version switch failed", "Could not download or verify the selected release. Check your internet connection.");
-    }
-    return NULL;
-}
-
-static void start_version_switch(const char *target) {
-    if (g_ui.busy) return;
-    g_ui.busy = 1;
-    g_ui.has_error = 0;
-    g_ui.cancel_requested = 0;
-    g_ui.done_flag = 0;
-    pthread_mutex_lock(&g_ui.lock);
-    snprintf(g_ver.switch_target, sizeof(g_ver.switch_target), "%s", target ? target : "latest");
-    g_ver.switch_relaunch = 0;
-    pthread_mutex_unlock(&g_ui.lock);
-    if (pthread_create(&g_ui.worker, NULL, version_switch_worker, NULL) == 0) {
-        g_ui.worker_started = 1;
-    } else {
-        g_ui.busy = 0;
-    }
-}
-
 typedef struct {
     Display  *dpy;
     Window    win;
@@ -2479,12 +2221,6 @@ typedef struct {
     int       chk_hover;
     int       orig_chk_hover;
     int       drop_btn_hover;
-    int       can_switch_version;
-    int       ver_btn_hover;
-    int       ver_dropdown_open;
-    int       ver_dropdown_hover;
-    int       ver_dropdown_scroll;
-    UiRect    ver_pill;
     int       lang_btn_hover;
     int       lang_dropdown_open;
     int       lang_dropdown_hover;
@@ -2595,27 +2331,9 @@ static void xgui_render(XGui *g) {
         surf_draw_text(s, tx, 32, 28, COL_TEXT, glyph, 0);
         tx += text_width_px(s, glyph, 28) + 3;
     }
-    format_version_pill(g->version, sizeof(g->version), g->can_switch_version);
     int vw = text_width_px(s, g->version, 13);
     if (vw > 460) vw = 460;
-    if (g->can_switch_version && !g_ui.error_only_mode) {
-        int pw = vw + 32;
-        int px = 776 - pw;
-        int py = 32;
-        int ph = 28;
-        g->ver_pill = (UiRect){px, py, pw, ph};
-        uint32_t bg = g->ver_dropdown_open ? COL_BTN_HI : (g->ver_btn_hover ? COL_BTN_HI : COL_BAR_BG);
-        uint32_t edge = (g->ver_dropdown_open || g->ver_btn_hover) ? COL_ACCENT : COL_LINE;
-        surf_round_rect(s, px, py, pw, ph, 6, bg, edge);
-        surf_draw_text(s, px + 10, py + 7, 13, (g->ver_btn_hover || g->ver_dropdown_open) ? COL_TEXT : COL_TEXT_DIM, g->version, vw);
-        int ax = px + pw - 13, ay = py + ph / 2;
-        uint32_t ac = (g->ver_btn_hover || g->ver_dropdown_open) ? COL_TEXT : COL_TEXT_DIM;
-        draw_stroke(s, ax - 4, ay - 2, ax, ay + 2, ac);
-        draw_stroke(s, ax, ay + 2, ax + 4, ay - 2, ac);
-    } else {
-        g->ver_pill = (UiRect){0, 0, 0, 0};
-        surf_draw_text(s, 776 - vw, 40, 13, COL_TEXT_DIM, g->version, vw);
-    }
+    surf_draw_text(s, 776 - vw, 40, 13, COL_TEXT_DIM, g->version, vw);
 
     if (!g_ui.error_only_mode) {
         char lang_lbl[64];
@@ -2623,7 +2341,7 @@ static void xgui_render(XGui *g) {
         int lw = text_width_px(s, lang_lbl, 13);
         if (lw > 220) lw = 220;
         int lpw = lw + 32;
-        int right_edge = (g->ver_pill.w > 0) ? (g->ver_pill.x - 10) : (776 - vw - 12);
+        int right_edge = 776 - vw - 12;
         int lpx = right_edge - lpw;
         int lpy = 32;
         int lph = 28;
@@ -2761,74 +2479,6 @@ static void xgui_render(XGui *g) {
             int thumb_h = (th * show_n) / g_cfg.profile_count;
             if (thumb_h < 22) thumb_h = 22;
             int thumb_y = ty + ((th - thumb_h) * g->dropdown_scroll) / max_scroll;
-            surf_round_rect(s, tx, ty, tw, th, 2, COL_LINE, COL_LINE);
-            surf_round_rect(s, tx, thumb_y, tw, thumb_h, 2, COL_ACCENT, COL_ACCENT);
-        }
-    }
-
-    // Floating version picker dropdown (drawn on top of everything when open)
-    if (g->ver_dropdown_open && !busy && !g_ui.error_only_mode && g->can_switch_version) {
-        pthread_mutex_lock(&g_ui.lock);
-        int vcount = g_ver.count;
-        int vloading = g_ver.loading;
-        char vtags[VERSION_LIST_MAX][64];
-        int vpre[VERSION_LIST_MAX];
-        for (int i = 0; i < vcount; ++i) {
-            snprintf(vtags[i], sizeof(vtags[i]), "%s", g_ver.tags[i]);
-            vpre[i] = g_ver.is_pre[i];
-        }
-        pthread_mutex_unlock(&g_ui.lock);
-
-        int total_rows = 2 + (vcount > 0 ? vcount : 1); // row 0 = Latest (Stable); row 1 = Latest (Pre-release); rest = tags or status
-        int show_n = total_rows > 8 ? 8 : total_rows;
-        int max_scroll = total_rows - show_n;
-        if (g->ver_dropdown_scroll < 0) g->ver_dropdown_scroll = 0;
-        if (g->ver_dropdown_scroll > max_scroll) g->ver_dropdown_scroll = max_scroll;
-        int item_h = 30;
-        int mw = 236, mh = show_n * item_h + 8;
-        int mx = 776 - mw, my = g->ver_pill.y + g->ver_pill.h + 4;
-        int sb_w = max_scroll > 0 ? 12 : 0;
-        surf_round_rect(s, mx, my, mw, mh, 8, 0x101C2Au, COL_ACCENT);
-        for (int i = 0; i < show_n; ++i) {
-            int r_idx = g->ver_dropdown_scroll + i;
-            if (r_idx < 0 || r_idx >= total_rows) break;
-            int iy = my + 4 + i * item_h;
-            char row_text[96];
-            int selectable = 1;
-            int active = 0;
-            if (r_idx == 0) {
-                snprintf(row_text, sizeof(row_text), "Latest (Stable)");
-                active = (g_ver.pinned[0] == 0);
-            } else if (r_idx == 1) {
-                snprintf(row_text, sizeof(row_text), "Latest (Pre-release)");
-                active = version_is_prerelease_channel(g_ver.pinned);
-            } else if (vcount == 0) {
-                snprintf(row_text, sizeof(row_text), "%s", vloading ? "Fetching versions..." : "No releases available");
-                selectable = 0;
-            } else {
-                const char *tag = vtags[r_idx - 2];
-                int is_curr = version_eq(tag, g_cfg.local_version);
-                int pre = vpre[r_idx - 2];
-                if (is_curr && pre) snprintf(row_text, sizeof(row_text), "%s (pre, current)", tag);
-                else if (is_curr) snprintf(row_text, sizeof(row_text), "%s (current)", tag);
-                else if (pre) snprintf(row_text, sizeof(row_text), "%s (pre)", tag);
-                else snprintf(row_text, sizeof(row_text), "%s", tag);
-                active = g_ver.pinned[0] && !version_is_prerelease_channel(g_ver.pinned) && version_eq(tag, g_ver.pinned);
-            }
-            if (selectable && g->ver_dropdown_hover == r_idx) {
-                surf_round_rect(s, mx + 4, iy + 1, mw - 8 - sb_w, item_h - 2, 5, COL_BTN_HI, COL_BTN_HI);
-            }
-            if (active) {
-                surf_round_rect(s, mx + 12, iy + 11, 8, 8, 4, COL_ACCENT, COL_ACCENT);
-            }
-            uint32_t col = !selectable ? COL_TEXT_DIS : (active ? 0xFFFFFFu : COL_TEXT);
-            surf_draw_text(s, mx + 28, iy + 7, 13, col, row_text, mw - 38 - sb_w);
-        }
-        if (max_scroll > 0) {
-            int tx = mx + mw - 10, ty = my + 6, tw = 4, th = mh - 12;
-            int thumb_h = (th * show_n) / total_rows;
-            if (thumb_h < 22) thumb_h = 22;
-            int thumb_y = ty + ((th - thumb_h) * g->ver_dropdown_scroll) / max_scroll;
             surf_round_rect(s, tx, ty, tw, th, 2, COL_LINE, COL_LINE);
             surf_round_rect(s, tx, thumb_y, tw, thumb_h, 2, COL_ACCENT, COL_ACCENT);
         }
@@ -3027,19 +2677,7 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
     g.menu_installed = g.show_menu_action && menu_installed();
     g.menu_error_fd = -1;
     g.dropdown_hover = -1;
-    g.ver_dropdown_hover = -1;
     g.lang_dropdown_hover = -1;
-    load_pinned_version();
-    g.can_switch_version = !error_only && can_self_switch_version();
-    if (g.can_switch_version && !g_ver.done && !g_ver.loading) {
-        g_ver.loading = 1;
-        pthread_t vtid;
-        if (pthread_create(&vtid, NULL, version_list_worker, NULL) == 0) {
-            pthread_detach(vtid);
-        } else {
-            g_ver.loading = 0;
-        }
-    }
     int scr = DefaultScreen(dpy);
     Window root = RootWindow(dpy, scr);
     int sw = DisplayWidth(dpy, scr), sh = DisplayHeight(dpy, scr);
@@ -3198,26 +2836,18 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
             }
         }
 
-        // Check worker completion & background version list update
+        // Check worker completion
         pthread_mutex_lock(&g_ui.lock);
         int done = g_ui.done_flag;
         int ok = g_ui.done_ok;
         g_ui.done_flag = 0;
-        int ver_dirty = g_ver.dirty;
-        g_ver.dirty = 0;
-        int ver_relaunch = g_ver.switch_relaunch;
         pthread_mutex_unlock(&g_ui.lock);
-        if (ver_dirty) need_draw = 1;
         if (done) {
             if (g_ui.worker_started) {
                 pthread_join(g_ui.worker, NULL);
                 g_ui.worker_started = 0;
             }
             g_ui.busy = 0;
-            if (ver_relaunch) {
-                running = 0;
-                break;
-            }
             if (g_ui.prewarming) {
                 g_ui.launch_after_ui = !g_ui.cancel_requested;
                 break;
@@ -3247,7 +2877,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                 int n = g_x11.XLookupString(&ev.xkey, buf, (int)sizeof(buf) - 1, &ks, NULL);
                 if (ks == XK_Escape) {
                     if (g.lang_dropdown_open) { g.lang_dropdown_open = 0; g.lang_dropdown_hover = -1; need_draw = 1; }
-                    else if (g.ver_dropdown_open) { g.ver_dropdown_open = 0; g.ver_dropdown_hover = -1; need_draw = 1; }
                     else if (g.dropdown_open) { g.dropdown_open = 0; need_draw = 1; }
                     else if (g.input_focused) { g.input_focused = 0; need_draw = 1; }
                     else { running = 0; }
@@ -3338,26 +2967,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                     if (lhov != g.lang_dropdown_hover) { g.lang_dropdown_hover = lhov; need_draw = 1; }
                     break;
                 }
-                if (g.ver_dropdown_open) {
-                    pthread_mutex_lock(&g_ui.lock);
-                    int vcount = g_ver.count;
-                    pthread_mutex_unlock(&g_ui.lock);
-                    int total_rows = 2 + (vcount > 0 ? vcount : 1);
-                    int show_n = total_rows > 8 ? 8 : total_rows;
-                    int max_scroll = total_rows - show_n;
-                    int sb_w = max_scroll > 0 ? 12 : 0;
-                    int mw = 236, mh = show_n * 30 + 8;
-                    int dx = 776 - mw, dy = g.ver_pill.y + g.ver_pill.h + 4;
-                    int vhov = -1;
-                    if (pt_in(mx, my, dx + 4, dy + 4, mw - 8 - sb_w, mh - 8)) {
-                        int row = (my - (dy + 4)) / 30;
-                        int r_idx = g.ver_dropdown_scroll + row;
-                        if (row >= 0 && row < show_n && r_idx >= 0 && r_idx < total_rows && (r_idx < 2 || vcount > 0))
-                            vhov = r_idx;
-                    }
-                    if (vhov != g.ver_dropdown_hover) { g.ver_dropdown_hover = vhov; need_draw = 1; }
-                    break;
-                }
                 if (g.dropdown_open) {
                     int show_n = g_cfg.profile_count > 8 ? 8 : g_cfg.profile_count;
                     int max_scroll = g_cfg.profile_count - show_n;
@@ -3382,9 +2991,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                 if (ochov != g.orig_chk_hover) { g.orig_chk_hover = ochov; need_draw = 1; }
                 int dh = (!g_ui.busy && !g_ui.error_only_mode && g_cfg.profile_count > 1 && pt_in(mx, my, UI_DRP_X, UI_DRP_Y, UI_DRP_W, UI_DRP_H));
                 if (dh != g.drop_btn_hover) { g.drop_btn_hover = dh; need_draw = 1; }
-                int vh = (!g_ui.busy && !g_ui.error_only_mode && g.can_switch_version && g.ver_pill.w > 0 &&
-                          pt_in(mx, my, g.ver_pill.x, g.ver_pill.y, g.ver_pill.w, g.ver_pill.h));
-                if (vh != g.ver_btn_hover) { g.ver_btn_hover = vh; need_draw = 1; }
                 int lh = (!g_ui.busy && !g_ui.error_only_mode && g.lang_pill.w > 0 &&
                           pt_in(mx, my, g.lang_pill.x, g.lang_pill.y, g.lang_pill.w, g.lang_pill.h));
                 if (lh != g.lang_btn_hover) { g.lang_btn_hover = lh; need_draw = 1; }
@@ -3392,14 +2998,12 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
             }
             case LeaveNotify:
                 if (g.hover_id != BTN_NONE || g.chk_hover || g.orig_chk_hover || g.drop_btn_hover || g.dropdown_hover != -1 ||
-                    g.ver_btn_hover || g.ver_dropdown_hover != -1 || g.lang_btn_hover || g.lang_dropdown_hover != -1) {
+                    g.lang_btn_hover || g.lang_dropdown_hover != -1) {
                     g.hover_id = BTN_NONE;
                     g.chk_hover = 0;
                     g.orig_chk_hover = 0;
                     g.drop_btn_hover = 0;
                     g.dropdown_hover = -1;
-                    g.ver_btn_hover = 0;
-                    g.ver_dropdown_hover = -1;
                     g.lang_btn_hover = 0;
                     g.lang_dropdown_hover = -1;
                     need_draw = 1;
@@ -3417,24 +3021,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                         if (ns > max_scroll) ns = max_scroll;
                         if (ns != g.lang_dropdown_scroll) {
                             g.lang_dropdown_scroll = ns;
-                            need_draw = 1;
-                        }
-                    }
-                    break;
-                }
-                if (g.ver_dropdown_open && (ev.xbutton.button == Button4 || ev.xbutton.button == Button5)) {
-                    pthread_mutex_lock(&g_ui.lock);
-                    int vcount = g_ver.count;
-                    pthread_mutex_unlock(&g_ui.lock);
-                    int total_rows = 2 + (vcount > 0 ? vcount : 1);
-                    int show_n = total_rows > 8 ? 8 : total_rows;
-                    int max_scroll = total_rows - show_n;
-                    if (max_scroll > 0) {
-                        int ns = g.ver_dropdown_scroll + (ev.xbutton.button == Button4 ? -1 : 1);
-                        if (ns < 0) ns = 0;
-                        if (ns > max_scroll) ns = max_scroll;
-                        if (ns != g.ver_dropdown_scroll) {
-                            g.ver_dropdown_scroll = ns;
                             need_draw = 1;
                         }
                     }
@@ -3496,75 +3082,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                         need_draw = 1;
                         break;
                     }
-                    if (g.ver_dropdown_open) {
-                        pthread_mutex_lock(&g_ui.lock);
-                        int vcount = g_ver.count;
-                        char vtags[VERSION_LIST_MAX][64];
-                        int vpre[VERSION_LIST_MAX];
-                        for (int i = 0; i < vcount; ++i) {
-                            snprintf(vtags[i], sizeof(vtags[i]), "%s", g_ver.tags[i]);
-                            vpre[i] = g_ver.is_pre[i];
-                        }
-                        pthread_mutex_unlock(&g_ui.lock);
-                        int total_rows = 2 + (vcount > 0 ? vcount : 1);
-                        int show_n = total_rows > 8 ? 8 : total_rows;
-                        int max_scroll = total_rows - show_n;
-                        int sb_w = max_scroll > 0 ? 12 : 0;
-                        int mw = 236, mh = show_n * 30 + 8;
-                        int dx = 776 - mw, dy = g.ver_pill.y + g.ver_pill.h + 4;
-                        if (max_scroll > 0 && pt_in(mx, my, dx + mw - sb_w - 4, dy, sb_w + 4, mh)) {
-                            int rel = my - (dy + 6);
-                            int span = mh - 12;
-                            if (rel < 0) rel = 0;
-                            if (rel > span) rel = span;
-                            g.ver_dropdown_scroll = span > 0 ? (rel * max_scroll + span / 2) / span : 0;
-                            if (g.ver_dropdown_scroll < 0) g.ver_dropdown_scroll = 0;
-                            if (g.ver_dropdown_scroll > max_scroll) g.ver_dropdown_scroll = max_scroll;
-                            need_draw = 1;
-                            break;
-                        }
-                        if (pt_in(mx, my, dx, dy, mw, mh)) {
-                            int row = (my - (dy + 4)) / 30;
-                            int r_idx = g.ver_dropdown_scroll + row;
-                            if (row >= 0 && row < show_n && r_idx == 0) {
-                                save_pinned_version(NULL);
-                                g.ver_dropdown_open = 0;
-                                g.ver_dropdown_hover = -1;
-                                const char *latest_stable = NULL;
-                                for (int i = 0; i < vcount; ++i) {
-                                    if (!vpre[i]) { latest_stable = vtags[i]; break; }
-                                }
-                                if (latest_stable && !version_eq(latest_stable, g_cfg.local_version)) {
-                                    start_version_switch("latest");
-                                }
-                                need_draw = 1;
-                                break;
-                            } else if (row >= 0 && row < show_n && r_idx == 1) {
-                                save_pinned_version("prerelease");
-                                g.ver_dropdown_open = 0;
-                                g.ver_dropdown_hover = -1;
-                                if (vcount > 0 && !version_eq(vtags[0], g_cfg.local_version)) {
-                                    start_version_switch("prerelease");
-                                }
-                                need_draw = 1;
-                                break;
-                            } else if (row >= 0 && row < show_n && vcount > 0 && r_idx >= 2 && r_idx < 2 + vcount) {
-                                const char *chosen = vtags[r_idx - 2];
-                                save_pinned_version(chosen);
-                                g.ver_dropdown_open = 0;
-                                g.ver_dropdown_hover = -1;
-                                if (!version_eq(chosen, g_cfg.local_version)) {
-                                    start_version_switch(chosen);
-                                }
-                                need_draw = 1;
-                                break;
-                            }
-                        }
-                        g.ver_dropdown_open = 0;
-                        g.ver_dropdown_hover = -1;
-                        need_draw = 1;
-                        break;
-                    }
                     if (g.dropdown_open) {
                         int show_n = g_cfg.profile_count > 8 ? 8 : g_cfg.profile_count;
                         int max_scroll = g_cfg.profile_count - show_n;
@@ -3601,7 +3118,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                             pt_in(mx, my, g.lang_pill.x, g.lang_pill.y, g.lang_pill.w, g.lang_pill.h)) {
                             g.input_focused = 0;
                             g.dropdown_open = 0;
-                            g.ver_dropdown_open = 0;
                             g.lang_dropdown_open = !g.lang_dropdown_open;
                             g.lang_dropdown_hover = -1;
                             if (g.lang_dropdown_open) {
@@ -3620,17 +3136,6 @@ static int run_setup_gui(int auto_start, int error_only, const char *err_title, 
                                 if (g.lang_dropdown_scroll < 0) g.lang_dropdown_scroll = 0;
                                 if (g.lang_dropdown_scroll > max_scroll) g.lang_dropdown_scroll = max_scroll;
                             }
-                            need_draw = 1;
-                            break;
-                        }
-                        if (g.can_switch_version && g.ver_pill.w > 0 &&
-                            pt_in(mx, my, g.ver_pill.x, g.ver_pill.y, g.ver_pill.w, g.ver_pill.h)) {
-                            g.input_focused = 0;
-                            g.dropdown_open = 0;
-                            g.lang_dropdown_open = 0;
-                            g.ver_dropdown_open = !g.ver_dropdown_open;
-                            g.ver_dropdown_hover = -1;
-                            g.ver_dropdown_scroll = 0;
                             need_draw = 1;
                             break;
                         }
@@ -3880,18 +3385,6 @@ cleanup:
     if (g.win) g_x11.XDestroyWindow(dpy, g.win);
     g_x11.XCloseDisplay(dpy);
     ft_shutdown();
-    if (g_ver.switch_relaunch) {
-        const char *appimage = getenv("APPIMAGE");
-        if (appimage && appimage[0]) {
-            setenv("HALO3_NO_UPDATE", "1", 1);
-            if (g_orig_argv && g_orig_argc > 0) {
-                execv(appimage, g_orig_argv);
-            } else {
-                char *const fallback[] = { (char *)appimage, NULL };
-                execv(appimage, fallback);
-            }
-        }
-    }
     return g_ui.launch_after_ui;
 }
 
@@ -3992,7 +3485,6 @@ static void print_help(void) {
         "  --map NAME              Quick-boot directly into a map (e.g. 010_jungle)\n"
         "  --frame-stats N         Print frame timing stats every N frames\n"
 #endif
-        "  --update / --no-update  Force or skip AppImage auto-update check\n"
         "  --version               Print bundled version and exit\n"
         "  -h, --help              Show this help message"
     );
@@ -4188,7 +3680,7 @@ static int parse_args(int argc, char **argv) {
         } else if (strcmp(a, "--original-shaders") == 0) { g_cfg.original_shaders = 1; g_cfg.original_shaders_from_cli = 1;
         } else if (strcmp(a, "--rebuild-shaders") == 0) { g_cfg.original_shaders = 1; g_cfg.original_shaders_from_cli = 1; g_cfg.rebuild_shaders = 1;
         } else if (strcmp(a, "--update") == 0 || strcmp(a, "--no-update") == 0) {
-            // Handled by AppRun when running as an AppImage; ignored in Flatpak
+            // Accepted and ignored: this build has no self-updater.
         } else if ((strcmp(a, "-j") == 0 || strcmp(a, "--jobs") == 0) && v) {
             int j = atoi(v);
             if (j > 0) g_cfg.jobs = j;
@@ -4349,8 +3841,6 @@ static int launch_game(void) {
 }
 
 int main(int argc, char **argv) {
-    g_orig_argc = argc;
-    g_orig_argv = argv;
     // Easy Setup passes the mode first. Initialization errors must be windowless too.
     prepare_only = argc > 1 && strcmp(argv[1], "--prepare") == 0;
     direct_play = argc > 1 && strcmp(argv[1], "--play") == 0;
