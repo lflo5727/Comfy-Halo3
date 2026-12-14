@@ -1,70 +1,24 @@
-# Halo 3 PC Port
+# Comfy Halo 3
 
-Native 64-bit port of **Halo 3** for Linux, Windows, and Android, compiled directly from C++ game source with a clean-room Xbox 360 SDK replacement, load-time retail `.map` conversion, and a Vulkan 1.3 renderer.
+A native Linux port of Halo 3 with a few QoL changes. 
 
-No proprietary game assets or Microsoft XDK files are included. Supply your own retail Xbox 360 Halo 3 disc as an ISO or extracted folder containing `default.xex` and `maps/`, plus an optional **Halo 3: ODST Disc 2** ISO for all 13 multiplayer DLC maps.
+A fork of [aaron-summers/halo-3](#) with a few QoL changes that I personally like that aren't slated to be merged upstream into the main release. 
 
-## Highlights
 
-- **Platforms:** Linux x86-64 AppImage/Flatpak/tarball, Windows x86-64 installer/portable ZIP, Android ARM64 APK, and macOS Apple Silicon cross-build support.
-- **Graphics:** Native Vulkan 1.3, render resolution up to 4K and ultrawide, draw distance, shadow resolution, anisotropic filtering, and HD Assets with 4K UI fonts, menu logos, and lobby map banners.
-- **Dual shader packs:** Switch live in Settings or with `F10`.
-  - **Performance Shaders:** Prebuilt performance shader pack bundled in releases for GPU water tessellation and integrated/mobile GPU compatibility.
-  - **Original Shaders:** Ahead-of-time Xenos microcode translator in `port/tools/xenos_spirv` targeting SPIR-V ABI 5/6, built from your retail disc.
-- **High frame rate:** 30, 60, 120, 144, 240 FPS, or uncapped rendering with bit-exact 30 Hz simulation and 240 Hz Saved Film determinism.
-- **Controls and split-screen:** Raw mouse input, MCC Modern and Classic presets, full keyboard/mouse rebinding across gameplay, vehicles, Forge, Theater, and menus, plus 1-4 player local split-screen and controllers.
-- **Multiplayer and media:** System Link over UDP, SlopBox Live, voice chat, Theater films/clips/screenshots, Bink video, and XMA2 audio.
+List of divergences:
+- FOV Slider
+- Centered Crosshair toggle
+- Resizable reticle
+- Exit Game option in menu (WIP)
+- Tweaking to bots balance (WIP)
+- Anything else I end up thinking of (will update list)
 
-## Install & Play
+Releases currently only for Linux as that's what I use/test for. Can be built the same way as the upstream project for Windows or Android. 
 
-### RecompLauncher
+Like the upstream project no proprietary game assets or Microsoft SDK files are included. You must bring your own retail Xbox 360 Halo 3 disc as an ISO, plus the optional Halo 3: ODST Disc 2 for DLC maps. 
 
-Install **Halo 3 PC Port** in RecompLauncher. Open Easy Setup, select your retail Halo 3 ISO or extracted disc folder, optionally add your Halo 3: ODST Disc 2 ISO, select **Set Up**, then **Play**. Keep an extracted disc folder on disk.
+The below build instructions follow from upstream. 
 
-### Linux
-
-Download from the [releases page](https://github.com/summers-aaron/halo-3/releases) or run the user installer:
-
-```bash
-curl -fLO https://github.com/summers-aaron/halo-3/releases/latest/download/install-linux.sh && bash install-linux.sh
-```
-
-From a local checkout, run `bash port/packaging/install-linux.sh`.
-
-| Flag | Effect |
-|---|---|
-| `--from-file ./Halo3-x86_64.AppImage` | Offline install |
-| `--version TAG` | Install a specific release |
-| `--uninstall` | Remove installation while keeping disc files, saves, profiles, shaders, and settings |
-
-Other Linux packages:
-- **AppImage:** `chmod +x Halo3-x86_64.AppImage && ./Halo3-x86_64.AppImage`, or prefix with `APPIMAGE_EXTRACT_AND_RUN=1` if FUSE is unavailable.
-- **Flatpak:** `flatpak install --user ./Halo3-x86_64.flatpak`, then launch **Halo 3** from Applications.
-- **Tarball:** Extract `Halo3-*-Linux-x86_64.tar.gz` and run the launcher inside.
-
-### Windows
-
-Download `Halo3-Setup.exe` or `Halo3-Windows-Portable.zip` from the [releases page](https://github.com/summers-aaron/halo-3/releases), run `Halo3.exe`, and point Easy Setup at your retail Halo 3 ISO or extracted disc folder.
-
-### Android
-
-Download `Halo3-Android-arm64.apk` from the [releases page](https://github.com/summers-aaron/halo-3/releases), install it, and import your retail disc in the setup screen.
-
-## Configuration & Controls
-
-Settings save automatically to `halo3.ini` under `~/.config/halo3/` on Linux, `%APPDATA%\Halo3\` on Windows, or beside the executable in portable mode. Open **Start Menu > Settings** in-game with `F1` in menus, `Esc` in play, or `Home` / `` ` `` for the Guide.
-
-Common CLI flags (pass `--help` for all options):
-
-| Flag | Description |
-|---|---|
-| `--iso PATH` / `--disc PATH` | Retail `.iso` or extracted disc directory (`HALO3_DISC`) |
-| `--data PATH` | Saves, profiles, `dlc/`, and caches (`~/.local/share/halo3` or `%LOCALAPPDATA%\halo3`) |
-| `--res WxH` | Render resolution |
-| `--window-mode MODE` | `windowed`, `borderless`, or `fullscreen` |
-| `--fps N` | Frame rate cap |
-| `--players 1..4` / `--coop-4p` | Local split-screen and 4-player Campaign co-op |
-| `--live URL` / `--lan` | Online server URL or System Link LAN |
 
 ## Building from Source
 
@@ -128,7 +82,3 @@ Android and macOS cross-toolchains live in `port/build/toolchains/` with packagi
 | `port/packaging/` | Desktop launchers, AppImage/Flatpak/NSIS packaging, Android APK, and macOS bundle scripts |
 | `port/tools/` | Build and packaging tools: `shaderpack`, `xenos_spirv`, `xex2pe`, `xiso`, `extract-odst-dlc`, `stubgen`, `datagen`, `png2ico` |
 | `recomplauncher.json` | RecompLauncher integration manifest |
-
-## Origin
-
-This codebase began as a 100% byte-matching decompilation of retail Xbox 360 **Halo 3** (`4D5307E6`, 17,945 functions across 1,095 translation units, 0 post-header byte differences against retail `default.pe`). Active development is now exclusively on the multi-platform native port.
