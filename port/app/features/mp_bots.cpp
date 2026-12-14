@@ -6273,10 +6273,10 @@ void think(Brain &b, long player_index, player_datum &me, unit_datum &unit, play
     b.was_equip_tap = want_equipment;
 
     bool aligned = fabsf(h3bots::angle(desired - b.yaw)) < .105f && fabsf(pitch - b.pitch) < .10f;
-    float tolerance = kind == WeaponKind::sniper ? (!campaign && enemy.range < 4.5f ? .135f : .082f)
-                      : kind == WeaponKind::melee  ? .34f
-                      : kind == WeaponKind::shotgun ? .24f
-                                                    : .105f;
+    float tolerance = kind == WeaponKind::sniper ? (!campaign && enemy.range < 4.5f ? .122f : .074f)
+                      : kind == WeaponKind::melee  ? .305f
+                      : kind == WeaponKind::shotgun ? .215f
+                                                    : .095f;
     bool on_target =
         fabsf(h3bots::angle(target_yaw - b.yaw)) < tolerance && fabsf(target_pitch - b.pitch) < tolerance;
     // Vehicle & mounted turret barrel alignment check: wait for heavy cannons/turrets (Scorpion, Wraith,
