@@ -30,7 +30,6 @@
 #include "networking/transport/transport_platform_types.h"
 #include "networking/transport/transport_security_types.h"
 #include "online/invite.h"
-#include "online/update_check.h"
 
 typedef char invite_lobby_description_size[
     sizeof(s_transport_session_description) == PORT_INVITE_SESSION_SIZE ? 1 : -1];
@@ -59,16 +58,6 @@ extern "C" void invite_lobby_update(void)
         }
     }
     port_invite_set_squad(&lobby);
-    {
-        const long loc = user_interface_networking_get_current_location();
-        const bool in_menu_or_lobby = (loc == _gui_location_main_menu || loc == _gui_location_pregame_lobby);
-        const bool in_game = (loc == _gui_location_in_game) ||
-                             (game_in_progress() && tls_game_globals() != NULL &&
-                              tls_game_globals()->options.game_mode != 3);
-        const bool bink_playing = bink_globals.active && bink_globals.enabled;
-        const bool ready = in_menu_or_lobby && !bink_playing && g_window_manager.m_fade < 0.05f;
-        port_update_check_on_menu_state(in_menu_or_lobby ? 1 : 0, in_game ? 1 : 0, ready ? 1 : 0);
-    }
 #if defined(HALO3_BOTS_ENABLED) && !defined(HALO3_RELEASE_BUILD) && !defined(HALO3_NO_AUTO_HOPPER)
     mp_bot_auto_hopper_update();
 #endif

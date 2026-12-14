@@ -13,8 +13,6 @@ typedef struct {
 } port_release_note_item;
 
 static const port_release_note_item k_port_release_notes[] = {
-    { "Pre-Release Channel",
-      "Opt into preview builds anytime from the launcher version menu or Android settings." },
     { "High-Res Graphics Fixes",
       "Fixed bloom, depth of field, and sniper scope outlines at higher resolutions." },
     { "High-FPS Exposure & Bloom",

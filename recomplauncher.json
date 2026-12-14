@@ -2,7 +2,6 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Halo 3 PC Port",
-  "repo": "summers-aaron/halo-3",
   "inputs": [
     {
       "id": "game",

@@ -684,7 +684,6 @@ EOF
       cp "$wdir/xex2pe.exe"                       "$WIN_STAGE/bin/xex2pe.exe"
       cp "$wdir/shaderpack.exe"                   "$WIN_STAGE/bin/shaderpack.exe"
       cp "$wdir/extract-odst-dlc.exe"             "$WIN_STAGE/bin/extract-odst-dlc.exe"
-      cp /src/port/packaging/update-windows.ps1   "$WIN_STAGE/bin/update.ps1"
       stage_pipeline_keys "$WIN_STAGE/bin"
       stage_fonts "$WIN_STAGE/bin/fonts"
       stage_hd_map_icons "$WIN_STAGE/bin/hd_map_icons_webp"
@@ -697,7 +696,7 @@ EOF
                  "$WIN_STAGE/bin/halo3.exe" "$WIN_STAGE/bin/xiso.exe" \
                  "$WIN_STAGE/bin/xex2pe.exe" "$WIN_STAGE/bin/shaderpack.exe" \
                  "$WIN_STAGE/bin/extract-odst-dlc.exe"
-      chmod 0644 "$WIN_STAGE/bin/update.ps1" "$WIN_STAGE/VERSION" \
+      chmod 0644 "$WIN_STAGE/VERSION" \
                  "$WIN_STAGE/SHADER_ABI" "$WIN_STAGE/BUILD_MANIFEST.txt"
       find "$WIN_STAGE" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 

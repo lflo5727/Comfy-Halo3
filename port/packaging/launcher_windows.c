@@ -44,14 +44,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #define IDC_BTN_ODST      1007
 #define IDC_EDIT_PROFILE  1008
 #define IDC_BTN_PROF_MENU 1009
-#define IDC_BTN_VERSION   1010
 #define IDC_BTN_LANG      1011
 #define IDM_PROF_BASE     2000
-#define IDM_VER_LATEST     2200
-#define IDM_VER_PRERELEASE 2201
-#define IDM_VER_BASE       2202
 #define IDM_LANG_BASE      2300
-#define VERSION_LIST_MAX   20
 
 #define WM_APP_PROGRESS (WM_APP + 1)
 #define WM_APP_DONE     (WM_APP + 2)
@@ -93,8 +88,6 @@ typedef struct {
     int     rebuild_shaders;
     int     force_setup;
     int     headless;
-    int     do_update; // 0 = auto, 1 = force, -1 = no
-    int     include_prereleases;
     int     jobs;
 } LauncherConfig;
 
@@ -126,20 +119,9 @@ typedef struct {
     HWND     btn_cancel;
     HWND     edit_profile;
     HWND     btn_prof_menu;
-    HWND     btn_version;
     HWND     btn_lang;
     HWND     hover_btn;
     wchar_t  lang_pill_text[64];
-
-    int      can_switch_version;
-    wchar_t  ver_tags[VERSION_LIST_MAX][64];
-    int      ver_is_pre[VERSION_LIST_MAX];
-    int      ver_count;
-    int      ver_loading;
-    int      ver_done;
-    wchar_t  ver_pinned[64];
-    wchar_t  ver_switch_target[64];
-    int      ver_switch_relaunch;
 
     int      busy;
     int      publishing;
@@ -1735,16 +1717,7 @@ static void update_button_states(void) {
                   NULL, idle, TRUE);
     place_control(g_ui.btn_prof_menu, (UiRect){UI_DRP_X, UI_DRP_Y, UI_DRP_W, UI_DRP_H},
                   NULL, TRUE, idle && g_cfg.profile_count > 1);
-    int right_of_lang = 776;
-    if (g_ui.btn_version) {
-        int vw = measure_small_logical_w(g_ui.version_tag) + 34;
-        if (vw < 112) vw = 112;
-        if (vw > 230) vw = 230;
-        place_control(g_ui.btn_version, (UiRect){776 - vw, 32, vw, 28},
-                      g_ui.version_tag, g_ui.can_switch_version, idle);
-        if (g_ui.can_switch_version) right_of_lang = 776 - vw - 10;
-        else right_of_lang = 776 - measure_small_logical_w(g_ui.version_tag) - 14;
-    }
+    int right_of_lang = 776 - measure_small_logical_w(g_ui.version_tag) - 14;
     if (g_ui.btn_lang) {
         int lw = measure_small_logical_w(g_ui.lang_pill_text) + 34;
         if (lw < 118) lw = 118;
@@ -1925,9 +1898,7 @@ static void paint_static_labels(HDC dc) {
     SetTextCharacterExtra(dc, s_px(3));
     label(dc, (UiRect){88, 20, 280, 52}, g_ui.font_title, COL_TEXT, L"HALO 3", LINE_TEXT);
     SetTextCharacterExtra(dc, 0);
-    if (!g_ui.can_switch_version) {
-        label(dc, (UiRect){284, 20, 492, 52}, g_ui.font_small, COL_TEXT_DIM, g_ui.version_tag, LINE_TEXT | DT_RIGHT);
-    }
+    label(dc, (UiRect){284, 20, 492, 52}, g_ui.font_small, COL_TEXT_DIM, g_ui.version_tag, LINE_TEXT | DT_RIGHT);
     label(dc, (UiRect){480, 101, 276, 36}, g_ui.font_section, COL_TEXT, L"Player profile", LINE_TEXT);
     label(dc, (UiRect){480, 137, 120, 27}, g_ui.font_body, COL_TEXT_DIM, L"Gamertag", LINE_TEXT);
     label(dc, (UiRect){600, 137, 156, 27}, g_ui.font_small, COL_TEXT_DIM, L"1–15 characters", LINE_TEXT | DT_RIGHT);
@@ -1989,7 +1960,7 @@ static void draw_owner_button(const DRAWITEMSTRUCT *dis) {
     BOOL down = (dis->itemState & ODS_SELECTED) != 0;
     BOOL hot = dis->hwndItem == g_ui.hover_btn;
     BOOL primary = dis->CtlID == IDC_BTN_PLAY || (dis->CtlID == IDC_BTN_ISO && !g_ui.ready_to_play);
-    BOOL is_ver = dis->CtlID == IDC_BTN_VERSION || dis->CtlID == IDC_BTN_LANG;
+    BOOL is_ver = dis->CtlID == IDC_BTN_LANG;
     uint32_t fill = disabled ? COL_BTN_DIS :
                     primary ? (down ? COL_GOLD_DN : hot ? COL_GOLD_HI : COL_GOLD) :
                     is_ver ? (down ? COL_BTN_DN : hot ? COL_BTN_HI : COL_BAR_BG) :
@@ -2172,295 +2143,14 @@ static void show_profile_menu(HWND hwnd) {
     DestroyMenu(menu);
 }
 
-static void relaunch_self_after_update(void);
-
-static const wchar_t *version_norm_w(const wchar_t *s) {
-    if (!s) return L"";
-    if (s[0] == L'v' || s[0] == L'V') return s + 1;
-    return s;
-}
-
-static int version_eq_w(const wchar_t *a, const wchar_t *b) {
-    return _wcsicmp(version_norm_w(a), version_norm_w(b)) == 0;
-}
-
-static int can_switch_version_win(void) {
-    wchar_t managed[2];
-    if (GetEnvironmentVariableW(L"RECOMPLAUNCHER", managed, 2) == 1 && managed[0] == L'1') return 0;
-    wchar_t ps1[PATH_CAP];
-    join_path(ps1, PATH_CAP, g_cfg.bin_dir, L"update.ps1");
-    return file_exists(ps1) ? 1 : 0;
-}
-
-static void load_pinned_version_win(void) {
-    g_ui.ver_pinned[0] = 0;
-    wchar_t path[PATH_CAP];
-    join_path(path, PATH_CAP, g_cfg.data_dir, L"pinned_version.txt");
-    wchar_t buf[64] = {0};
-    read_small_text_file(path, buf, 64);
-    size_t n = wcslen(buf);
-    while (n > 0 && (buf[n - 1] == L'\r' || buf[n - 1] == L'\n' || buf[n - 1] == L' ' || buf[n - 1] == L'\t'))
-        buf[--n] = 0;
-    if (buf[0] && _wcsicmp(buf, L"latest") != 0 && _wcsicmp(buf, L"auto") != 0) {
-        wcsncpy(g_ui.ver_pinned, buf, 63);
-        g_ui.ver_pinned[63] = 0;
-    }
-}
-
-static void save_pinned_version_win(const wchar_t *tag) {
-    wchar_t path[PATH_CAP];
-    join_path(path, PATH_CAP, g_cfg.data_dir, L"pinned_version.txt");
-    if (!tag || !tag[0] || _wcsicmp(tag, L"latest") == 0 || _wcsicmp(tag, L"auto") == 0) {
-        g_ui.ver_pinned[0] = 0;
-        DeleteFileW(path);
-        return;
-    }
-    ensure_dir_recursive(g_cfg.data_dir);
-    HANDLE hf = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf != INVALID_HANDLE_VALUE) {
-        char utf8[96] = {0};
-        int len = WideCharToMultiByte(CP_UTF8, 0, tag, -1, utf8, (int)sizeof(utf8) - 2, NULL, NULL);
-        if (len > 1) {
-            utf8[len - 1] = '\n';
-            DWORD written = 0;
-            WriteFile(hf, utf8, (DWORD)len, &written, NULL);
-        }
-        CloseHandle(hf);
-    }
-    wcsncpy(g_ui.ver_pinned, tag, 63);
-    g_ui.ver_pinned[63] = 0;
-}
-
-static int version_is_prerelease_channel_w(void) {
-    return _wcsicmp(g_ui.ver_pinned, L"prerelease") == 0 || _wcsicmp(g_ui.ver_pinned, L"pre") == 0;
-}
-
 static void format_version_label_win(void) {
     char raw_version[512] = "", tag[560];
     WideCharToMultiByte(CP_UTF8, 0, g_cfg.local_version, -1, raw_version, sizeof(raw_version), NULL, NULL);
     version_tag(tag, sizeof(tag), raw_version);
     wchar_t base[160] = {0};
     MultiByteToWideChar(CP_UTF8, 0, tag, -1, base, 159);
-    if (g_ui.can_switch_version && version_is_prerelease_channel_w()) {
-        _snwprintf(g_ui.version_tag, 191, L"%ls (Pre-release)", base);
-        g_ui.version_tag[191] = 0;
-    } else if (g_ui.can_switch_version && g_ui.ver_pinned[0]) {
-        _snwprintf(g_ui.version_tag, 191, L"%ls (Pinned)", base);
-        g_ui.version_tag[191] = 0;
-    } else {
-        wcsncpy(g_ui.version_tag, base, 191);
-        g_ui.version_tag[191] = 0;
-    }
-}
-
-static DWORD WINAPI version_list_worker_win(LPVOID unused) {
-    (void)unused;
-    wchar_t ps1[PATH_CAP], system_dir[PATH_CAP], powershell[PATH_CAP];
-    join_path(ps1, PATH_CAP, g_cfg.bin_dir, L"update.ps1");
-    UINT system_len = GetSystemDirectoryW(system_dir, PATH_CAP);
-    wchar_t tags[VERSION_LIST_MAX][64];
-    int is_pre[VERSION_LIST_MAX] = {0};
-    int count = 0;
-    if (file_exists(ps1) && system_len && system_len < PATH_CAP &&
-        join_path(powershell, PATH_CAP, system_dir, L"WindowsPowerShell\\v1.0\\powershell.exe")) {
-        wchar_t cmd[CMD_CAP];
-        const wchar_t *argv[] = {
-            powershell, L"-NoProfile", L"-NonInteractive", L"-WindowStyle", L"Hidden", L"-ExecutionPolicy",
-            L"Bypass", L"-File", ps1, L"-InstallDir", g_cfg.here_dir, L"-ListVersions", NULL
-        };
-        if (build_command_line(cmd, CMD_CAP, argv)) {
-            SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
-            HANDLE rd = NULL, wr = NULL;
-            if (CreatePipe(&rd, &wr, &sa, 0)) {
-                SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-                STARTUPINFOW si;
-                ZeroMemory(&si, sizeof(si));
-                si.cb = sizeof(si);
-                si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-                si.hStdOutput = wr;
-                si.hStdError = wr;
-                si.wShowWindow = SW_HIDE;
-                PROCESS_INFORMATION pi;
-                ZeroMemory(&pi, sizeof(pi));
-                BOOL ok = CreateProcessW(powershell, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_cfg.here_dir, &si, &pi);
-                CloseHandle(wr);
-                if (ok) {
-                    char buf[4096];
-                    DWORD total = 0, got = 0;
-                    while (total < sizeof(buf) - 1 && ReadFile(rd, buf + total, (DWORD)(sizeof(buf) - 1 - total), &got, NULL) && got > 0) {
-                        total += got;
-                    }
-                    buf[total] = 0;
-                    WaitForSingleObject(pi.hProcess, 5000);
-                    CloseHandle(pi.hProcess);
-                    CloseHandle(pi.hThread);
-                    char *p = buf;
-                    while (*p && count < VERSION_LIST_MAX) {
-                        char *nl = strchr(p, '\n');
-                        if (nl) *nl = 0;
-                        size_t len = strlen(p);
-                        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) p[--len] = 0;
-                        if (p[0]) {
-                            int pre = 0;
-                            char *tab = strchr(p, '\t');
-                            if (tab) {
-                                *tab = 0;
-                                if (strcmp(tab + 1, "pre") == 0) pre = 1;
-                            }
-                            if (p[0]) {
-                                MultiByteToWideChar(CP_UTF8, 0, p, -1, tags[count], 63);
-                                tags[count][63] = 0;
-                                is_pre[count] = pre;
-                                count++;
-                            }
-                        }
-                        if (!nl) break;
-                        p = nl + 1;
-                    }
-                }
-                CloseHandle(rd);
-            }
-        }
-    }
-    EnterCriticalSection(&g_ui.lock);
-    g_ui.ver_count = count;
-    for (int i = 0; i < count; ++i) {
-        wcsncpy(g_ui.ver_tags[i], tags[i], 63);
-        g_ui.ver_tags[i][63] = 0;
-        g_ui.ver_is_pre[i] = is_pre[i];
-    }
-    g_ui.ver_loading = 0;
-    g_ui.ver_done = 1;
-    LeaveCriticalSection(&g_ui.lock);
-    return 0;
-}
-
-static DWORD WINAPI version_switch_worker_win(LPVOID unused) {
-    (void)unused;
-    wchar_t target[64] = {0};
-    EnterCriticalSection(&g_ui.lock);
-    wcsncpy(target, g_ui.ver_switch_target, 63);
-    g_ui.ver_switch_relaunch = 0;
-    LeaveCriticalSection(&g_ui.lock);
-
-    wchar_t stage[128];
-    if (_wcsicmp(target, L"prerelease") == 0 || _wcsicmp(target, L"pre") == 0)
-        _snwprintf(stage, 127, L"Switching to latest pre-release...");
-    else if (!target[0] || _wcsicmp(target, L"latest") == 0)
-        _snwprintf(stage, 127, L"Switching to latest stable...");
-    else
-        _snwprintf(stage, 127, L"Switching to %ls...", target);
-    stage[127] = 0;
-    ui_set_status(35, 0, stage, L"Downloading release and verifying SHA-256 checksum...");
-
-    wchar_t ps1[PATH_CAP], system_dir[PATH_CAP], powershell[PATH_CAP];
-    join_path(ps1, PATH_CAP, g_cfg.bin_dir, L"update.ps1");
-    UINT system_len = GetSystemDirectoryW(system_dir, PATH_CAP);
-    DWORD code = 1;
-    if (file_exists(ps1) && system_len && system_len < PATH_CAP &&
-        join_path(powershell, PATH_CAP, system_dir, L"WindowsPowerShell\\v1.0\\powershell.exe")) {
-        wchar_t cmd[CMD_CAP];
-        const wchar_t *argv[] = {
-            powershell, L"-NoProfile", L"-NonInteractive", L"-WindowStyle", L"Hidden", L"-ExecutionPolicy",
-            L"Bypass", L"-File", ps1, L"-InstallDir", g_cfg.here_dir, L"-CurrentVersion",
-            g_cfg.local_version, L"-TargetVersion", target[0] ? target : L"latest", NULL
-        };
-        if (build_command_line(cmd, CMD_CAP, argv)) {
-            STARTUPINFOW si;
-            ZeroMemory(&si, sizeof(si));
-            si.cb = sizeof(si);
-            si.dwFlags = STARTF_USESHOWWINDOW;
-            si.wShowWindow = SW_HIDE;
-            PROCESS_INFORMATION pi;
-            ZeroMemory(&pi, sizeof(pi));
-            if (CreateProcessW(powershell, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, g_cfg.here_dir, &si, &pi)) {
-                EnterCriticalSection(&g_ui.lock);
-                g_ui.active_child = pi.hProcess;
-                LeaveCriticalSection(&g_ui.lock);
-                if (WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0)
-                    GetExitCodeProcess(pi.hProcess, &code);
-                EnterCriticalSection(&g_ui.lock);
-                g_ui.active_child = NULL;
-                LeaveCriticalSection(&g_ui.lock);
-                CloseHandle(pi.hProcess);
-                CloseHandle(pi.hThread);
-            }
-        }
-    }
-
-    if (code == 10) {
-        g_ui.ver_switch_relaunch = 1;
-        ui_set_status(100, 0, L"Version updated", L"Relaunching Halo 3...");
-    } else if (code == 0) {
-        ui_set_status(0, 0, L"Ready to play", L"Already running the selected version.");
-    } else {
-        ui_set_status(0, 1, L"Version switch failed", L"Could not download or verify the selected release. Check your internet connection.");
-    }
-    if (g_ui.hwnd) PostMessageW(g_ui.hwnd, WM_APP_DONE, (WPARAM)(code == 10 || code == 0), 0);
-    return 0;
-}
-
-static void start_version_switch_win(const wchar_t *target) {
-    if (g_ui.busy) return;
-    g_ui.busy = 1;
-    g_ui.has_error = 0;
-    InterlockedExchange(&g_ui.cancel_requested, 0);
-    EnterCriticalSection(&g_ui.lock);
-    wcsncpy(g_ui.ver_switch_target, target ? target : L"latest", 63);
-    g_ui.ver_switch_target[63] = 0;
-    g_ui.ver_switch_relaunch = 0;
-    LeaveCriticalSection(&g_ui.lock);
-    update_button_states();
-    g_ui.worker_thread = CreateThread(NULL, 0, version_switch_worker_win, NULL, 0, NULL);
-    if (!g_ui.worker_thread) {
-        g_ui.busy = 0;
-        update_button_states();
-    }
-}
-
-static void show_version_menu(HWND hwnd) {
-    if (!g_ui.can_switch_version) return;
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return;
-    int pre_channel = version_is_prerelease_channel_w();
-    UINT latest_flags = MF_STRING | (g_ui.ver_pinned[0] == 0 ? MF_CHECKED : 0);
-    AppendMenuW(menu, latest_flags, (UINT_PTR)IDM_VER_LATEST, L"Latest (Stable)");
-    UINT pre_flags = MF_STRING | (pre_channel ? MF_CHECKED : 0);
-    AppendMenuW(menu, pre_flags, (UINT_PTR)IDM_VER_PRERELEASE, L"Latest (Pre-release)");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    EnterCriticalSection(&g_ui.lock);
-    int vcount = g_ui.ver_count;
-    int vloading = g_ui.ver_loading;
-    wchar_t vtags[VERSION_LIST_MAX][64];
-    int vpre[VERSION_LIST_MAX];
-    for (int i = 0; i < vcount; ++i) {
-        wcsncpy(vtags[i], g_ui.ver_tags[i], 64);
-        vpre[i] = g_ui.ver_is_pre[i];
-    }
-    LeaveCriticalSection(&g_ui.lock);
-    if (vcount == 0) {
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, vloading ? L"Fetching versions..." : L"No releases available");
-    } else {
-        for (int i = 0; i < vcount; ++i) {
-            wchar_t label_buf[96];
-            int is_cur = version_eq_w(vtags[i], g_cfg.local_version);
-            if (vpre[i] && is_cur)
-                _snwprintf(label_buf, 95, L"%ls (pre, current)", vtags[i]);
-            else if (vpre[i])
-                _snwprintf(label_buf, 95, L"%ls (pre)", vtags[i]);
-            else if (is_cur)
-                _snwprintf(label_buf, 95, L"%ls (current)", vtags[i]);
-            else
-                _snwprintf(label_buf, 95, L"%ls", vtags[i]);
-            label_buf[95] = 0;
-            UINT flags = MF_STRING | (g_ui.ver_pinned[0] && !pre_channel && version_eq_w(vtags[i], g_ui.ver_pinned) ? MF_CHECKED : 0);
-            AppendMenuW(menu, flags, (UINT_PTR)(IDM_VER_BASE + i), label_buf);
-        }
-    }
-    RECT br;
-    GetWindowRect(g_ui.btn_version, &br);
-    TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, br.right, br.bottom + s_px(2), 0, hwnd, NULL);
-    DestroyMenu(menu);
+    wcsncpy(g_ui.version_tag, base, 191);
+    g_ui.version_tag[191] = 0;
 }
 
 static void show_language_menu(HWND hwnd) {
@@ -2693,49 +2383,6 @@ static LRESULT CALLBACK setup_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             save_launcher_prefs();
             return 0;
         }
-        if (id == IDM_VER_LATEST) {
-            save_pinned_version_win(NULL);
-            format_version_label_win();
-            update_button_states();
-            EnterCriticalSection(&g_ui.lock);
-            int target_idx = -1;
-            for (int i = 0; i < g_ui.ver_count; ++i) {
-                if (!g_ui.ver_is_pre[i]) { target_idx = i; break; }
-            }
-            int need_switch = target_idx >= 0 && !version_eq_w(g_ui.ver_tags[target_idx], g_cfg.local_version);
-            LeaveCriticalSection(&g_ui.lock);
-            if (need_switch) start_version_switch_win(L"latest");
-            return 0;
-        }
-        if (id == IDM_VER_PRERELEASE) {
-            save_pinned_version_win(L"prerelease");
-            format_version_label_win();
-            update_button_states();
-            EnterCriticalSection(&g_ui.lock);
-            int need_switch = g_ui.ver_count > 0 && !version_eq_w(g_ui.ver_tags[0], g_cfg.local_version);
-            LeaveCriticalSection(&g_ui.lock);
-            if (need_switch) start_version_switch_win(L"prerelease");
-            return 0;
-        }
-        if (id >= IDM_VER_BASE && id < IDM_VER_BASE + VERSION_LIST_MAX) {
-            int idx = id - IDM_VER_BASE;
-            wchar_t chosen[64] = {0};
-            EnterCriticalSection(&g_ui.lock);
-            if (idx >= 0 && idx < g_ui.ver_count) {
-                wcsncpy(chosen, g_ui.ver_tags[idx], 63);
-                chosen[63] = 0;
-            }
-            LeaveCriticalSection(&g_ui.lock);
-            if (chosen[0]) {
-                save_pinned_version_win(chosen);
-                format_version_label_win();
-                update_button_states();
-                if (!version_eq_w(chosen, g_cfg.local_version)) {
-                    start_version_switch_win(chosen);
-                }
-            }
-            return 0;
-        }
         if (id >= IDM_LANG_BASE && id < IDM_LANG_BASE + LAUNCHER_LANG_COUNT) {
             int idx = id - IDM_LANG_BASE;
             save_launcher_language_win(k_launcher_languages[idx].code);
@@ -2751,9 +2398,6 @@ static LRESULT CALLBACK setup_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         switch (id) {
         case IDC_BTN_PROF_MENU:
             show_profile_menu(hwnd);
-            return 0;
-        case IDC_BTN_VERSION:
-            show_version_menu(hwnd);
             return 0;
         case IDC_BTN_LANG:
             show_language_menu(hwnd);
@@ -2806,10 +2450,6 @@ static LRESULT CALLBACK setup_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             g_ui.worker_thread = NULL;
         }
         g_ui.busy = 0;
-        if (g_ui.ver_switch_relaunch) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
         if (g_ui.prewarming) {
             g_ui.launch_after_ui = !g_ui.cancel_requested;
             DestroyWindow(hwnd);
@@ -2926,8 +2566,6 @@ static int run_setup_gui(HINSTANCE hInst, int auto_start) {
     WindowDpiFn window_dpi = (WindowDpiFn)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
     GetWindowRect(hwnd, &wr);
     fit_launcher(hwnd, window_dpi ? window_dpi(hwnd) : g_ui.dpi, wr, TRUE);
-    load_pinned_version_win();
-    g_ui.can_switch_version = can_switch_version_win();
     format_version_label_win();
     size_fonts();
 
@@ -2955,15 +2593,8 @@ static int run_setup_gui(HINSTANCE hInst, int auto_start) {
         SendMessageW(g_ui.edit_profile, EM_SETLIMITTEXT, GAMERTAG_MAX, 0);
     }
     g_ui.btn_prof_menu = make_button(hwnd, hInst, IDC_BTN_PROF_MENU, L"Choose profile");
-    g_ui.btn_version = make_button(hwnd, hInst, IDC_BTN_VERSION, g_ui.version_tag);
     format_language_pill_win();
     g_ui.btn_lang = make_button(hwnd, hInst, IDC_BTN_LANG, g_ui.lang_pill_text);
-    if (g_ui.can_switch_version && !g_ui.ver_done && !g_ui.ver_loading) {
-        g_ui.ver_loading = 1;
-        HANDLE vt = CreateThread(NULL, 0, version_list_worker_win, NULL, 0, NULL);
-        if (vt) CloseHandle(vt);
-        else g_ui.ver_loading = 0;
-    }
 
     if (!g_ui.prewarming) {
         wchar_t reason[256];
@@ -3018,110 +2649,7 @@ cleanup:
     if (g_ui.icon_small) DestroyIcon(g_ui.icon_small);
     g_ui.hwnd = NULL;
     CoUninitialize();
-    if (g_ui.ver_switch_relaunch) {
-        relaunch_self_after_update();
-    }
     return g_ui.launch_after_ui;
-}
-
-static void relaunch_self_after_update(void) {
-    wchar_t self[PATH_CAP];
-    if (!join_path(self, PATH_CAP, g_cfg.here_dir, L"Halo3.exe")) return;
-
-    // Preserve quoting, relative paths, and every original CLI option.
-    const wchar_t *original = GetCommandLineW();
-    size_t bytes = (wcslen(original) + 1) * sizeof(*original);
-    wchar_t *relaunch = malloc(bytes);
-    if (!relaunch) return;
-    memcpy(relaunch, original, bytes);
-    STARTUPINFOW rsi;
-    ZeroMemory(&rsi, sizeof(rsi));
-    rsi.cb = sizeof(rsi);
-    PROCESS_INFORMATION rpi;
-    ZeroMemory(&rpi, sizeof(rpi));
-    BOOL started = FALSE;
-    if (SetEnvironmentVariableW(L"HALO3_UPDATE_RELAUNCHED", L"1")) {
-        started = CreateProcessW(self, relaunch, NULL, NULL, FALSE, 0, NULL, NULL, &rsi, &rpi);
-        SetEnvironmentVariableW(L"HALO3_UPDATE_RELAUNCHED", NULL);
-    }
-    free(relaunch);
-    if (started) {
-        CloseHandle(rpi.hProcess);
-        CloseHandle(rpi.hThread);
-        ExitProcess(0);
-    }
-}
-
-static void maybe_auto_update(void) {
-    wchar_t managed[2];
-    if (GetEnvironmentVariableW(L"RECOMPLAUNCHER", managed, 2) == 1 && managed[0] == L'1') return;
-    wchar_t relaunched[2];
-    if (GetEnvironmentVariableW(L"HALO3_UPDATE_RELAUNCHED", relaunched, 2) == 1 && relaunched[0] == L'1') {
-        SetEnvironmentVariableW(L"HALO3_UPDATE_RELAUNCHED", NULL);
-        return;
-    }
-    if (g_cfg.do_update < 0) return;
-    wchar_t env_buf[32] = {0};
-    if (g_cfg.do_update == 0 && GetEnvironmentVariableW(L"HALO3_NO_UPDATE", env_buf, 32) > 0 && wcscmp(env_buf, L"1") == 0) {
-        return;
-    }
-    if (g_cfg.headless && g_cfg.do_update == 0) return;
-
-    wchar_t ps1[PATH_CAP];
-    join_path(ps1, PATH_CAP, g_cfg.bin_dir, L"update.ps1");
-    if (!file_exists(ps1)) return;
-
-    wchar_t system_dir[PATH_CAP], powershell[PATH_CAP];
-    UINT system_len = GetSystemDirectoryW(system_dir, PATH_CAP);
-    if (!system_len || system_len >= PATH_CAP ||
-        !join_path(powershell, PATH_CAP, system_dir, L"WindowsPowerShell\\v1.0\\powershell.exe")) return;
-
-    wchar_t pin_path[PATH_CAP];
-    join_path(pin_path, PATH_CAP, g_cfg.data_dir, L"pinned_version.txt");
-
-    wchar_t cmd[CMD_CAP];
-    const wchar_t *argv[20];
-    int narg = 0;
-    argv[narg++] = powershell;
-    argv[narg++] = L"-NoProfile";
-    argv[narg++] = L"-NonInteractive";
-    argv[narg++] = L"-WindowStyle";
-    argv[narg++] = L"Hidden";
-    argv[narg++] = L"-ExecutionPolicy";
-    argv[narg++] = L"Bypass";
-    argv[narg++] = L"-File";
-    argv[narg++] = ps1;
-    argv[narg++] = L"-InstallDir";
-    argv[narg++] = g_cfg.here_dir;
-    argv[narg++] = L"-CurrentVersion";
-    argv[narg++] = g_cfg.local_version;
-    argv[narg++] = L"-PinnedVersionFile";
-    argv[narg++] = pin_path;
-    if (g_cfg.include_prereleases) argv[narg++] = L"-IncludePrereleases";
-    if (g_cfg.do_update > 0) argv[narg++] = L"-Force";
-    argv[narg] = NULL;
-    if (!build_command_line(cmd, CMD_CAP, argv)) return;
-
-    STARTUPINFOW si;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&pi, sizeof(pi));
-    if (!CreateProcessW(powershell, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, g_cfg.here_dir, &si, &pi)) {
-        return;
-    }
-    // The script bounds the release check. Wait for any file replacement to finish.
-    DWORD code = 0;
-    if (WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0)
-        GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-
-    if (code == 10) {
-        relaunch_self_after_update();
-    }
 }
 
 static void ensure_hd_map_icons(void) {
@@ -3411,9 +2939,9 @@ static int parse_args(int argc, wchar_t **argv) {
         } else if (_wcsicmp(a, L"--reextract") == 0) { g_cfg.reextract = 1;
         } else if (_wcsicmp(a, L"--original-shaders") == 0) { g_cfg.original_shaders = 1; g_cfg.original_shaders_from_cli = 1;
         } else if (_wcsicmp(a, L"--rebuild-shaders") == 0) { g_cfg.original_shaders = 1; g_cfg.original_shaders_from_cli = 1; g_cfg.rebuild_shaders = 1;
-        } else if (_wcsicmp(a, L"--update") == 0) { g_cfg.do_update = 1;
-        } else if (_wcsicmp(a, L"--no-update") == 0) { g_cfg.do_update = -1;
-        } else if (_wcsicmp(a, L"--prerelease") == 0) { g_cfg.include_prereleases = 1;
+        } else if (_wcsicmp(a, L"--update") == 0 || _wcsicmp(a, L"--no-update") == 0 ||
+                   _wcsicmp(a, L"--prerelease") == 0) {
+            // Accepted and ignored: this build has no self-updater.
         } else if ((_wcsicmp(a, L"-j") == 0 || _wcsicmp(a, L"--jobs") == 0) && v) {
             int j = _wtoi(v);
             if (j > 0) g_cfg.jobs = j;
@@ -3510,8 +3038,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nCmdSh
     if (!g_cfg.headless && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
         g_cfg.force_setup = 1;
     }
-
-    maybe_auto_update();
 
     int ready = check_setup_ready(NULL, 0);
 
