@@ -6,12 +6,22 @@ This file tracks the changes in Comfy Halo 3 that differ from upstream
 ## Current upstream baseline
 
 - Upstream version: **v0.11.4**
+- Fork release: **v0.11.4-comfy.1**
 - Upstream remote: `upstream` (`git@github.com:summers-aaron/halo-3.git`)
 - Base commit: `fd01065` (`Release v0.11.3`, 2026-12-11)
 - Note: the local upstream tags `v0.11.4` through `v0.13.2` all point to
   `fd01065`.
 
 ## Fork divergences
+
+### Fork release installer target
+
+- Release: `v0.11.4-comfy.1`
+- Files: `port/packaging/install-linux.sh`
+- What changed: the Linux installer downloads releases from
+  `lflo5727/Comfy-Halo3` instead of upstream `summers-aaron/halo-3`.
+- Sync action: keep the fork release URLs so the installer does not fetch an
+  upstream build.
 
 ### Fork README and upstream link
 

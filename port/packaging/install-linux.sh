@@ -117,12 +117,12 @@ verify_checksum() {
 }
 
 fetch_release() {
-    local tag=$1 include_pre=${2:-0} releases=https://github.com/summers-aaron/halo-3/releases
+    local tag=$1 include_pre=${2:-0} releases=https://github.com/lflo5727/Comfy-Halo3/releases
     local curl=(curl -q -sSL --retry 2 --connect-timeout 10 --globoff --proto '=https' --proto-redir '=https')
     local latest name=Halo3-x86_64.AppImage base sums status
     if [[ -z $tag ]]; then
         if [[ $include_pre == 1 ]]; then
-            local api_url="${HALO3_UPDATE_API_BASE:-https://api.github.com/repos/summers-aaron/halo-3}/releases?per_page=20"
+            local api_url="${HALO3_UPDATE_API_BASE:-https://api.github.com/repos/lflo5727/Comfy-Halo3}/releases?per_page=20"
             local json
             json=$("${curl[@]}" --max-filesize 2097152 -H 'User-Agent: halo3-pc-updater' \
                 -H 'Accept: application/vnd.github+json' "$api_url") \
