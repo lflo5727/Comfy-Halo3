@@ -8,11 +8,11 @@ struct Skill {
 };
 inline Skill skill(int level) {
     const Skill profiles[] = {
-        {0.34f, 2.85f, 12.f, .056f},   // 0: easy
-        {0.14f, 5.40f, 25.f, .0180f},  // 1: normal
-        {0.085f, 7.50f, 38.f, .0126f}, // 2: heroic
-        {0.055f, 9.60f, 54.f, .0075f}, // 3: legendary
-        {0.025f, 12.2f, 72.f, .0048f}, // 4: mythic (pro-human: crisp tracking, still angular-rate bounded)
+        {0.34f, 2.85f, 12.f, .300f},   // 0: easy
+        {0.14f, 5.40f, 25.f, .155f},  // 1: normal
+        {0.085f, 7.50f, 38.f, .0240f}, // 2: heroic
+        {0.055f, 9.60f, 54.f, .0150f}, // 3: legendary
+        {0.025f, 12.2f, 72.f, .0096f}, // 4: mythic (pro-human: crisp tracking, still angular-rate bounded)
     };
     const int idx = level < 0 ? 0 : (level > 4 ? 4 : level);
     return profiles[idx];
