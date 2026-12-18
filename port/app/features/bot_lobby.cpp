@@ -413,6 +413,9 @@ void fill_bot_configuration_raw(int bot_id, const wchar_t *bot_name, int team, b
 
     auto &a = client->appearance;
     a.model_choice = (unsigned char)(number % 2);
+    // Odd bot ids are Spartans and even bot ids are Elites; pair ids so each model
+    // cycles through its complete sets by bot id.
+    bot_apply_armor_set(&a, number / 2);
     a.primary_color = (unsigned char)((number * 3 + 2) % 30);
     a.secondary_color = (unsigned char)((number + 9) % 30);
     a.tertiary_color = (unsigned char)((number * 5 + 1) % 30);

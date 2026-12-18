@@ -10,7 +10,8 @@ List of divergences:
 - Centered Crosshair toggle
 - Resizable reticle
 - Exit Game option in menu 
-- Tweaking to bots balance (WIP)
+- Tweaking to bots balance 
+- All armors unlocked
 - Anything else I end up thinking of (will update list)
 
 Releases currently only for Linux as that's what I use/test for. Can be built the same way as the upstream project for Windows or Android. 

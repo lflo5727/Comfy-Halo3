@@ -585,10 +585,10 @@ long c_player_profile_interface::get_total_achievement_value() const
     return total;
 }
 
-// the debug override that unlocks every hidden unlockable; off in this build
+// the debug override that unlocks every hidden unlockable; this port enables it by default
 static __forceinline bool c_player_profile_unlock_all_hidden_unlockables()
 {
-    return false;
+    return true;
 }
 
 static __forceinline bool c_player_profile_ui_controller_test_flag(long controller_index, long bit)

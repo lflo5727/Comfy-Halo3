@@ -524,26 +524,16 @@ void add_slots(game_machine_options &machines, game_player_options *players, int
         for (int j = 0; names[number][j]; ++j)
             p.configuration.host.name[j] = client.name[j] = names[number][j];
         auto &a = client.appearance;
-        // All bots are Spartans for now with randomized classic Halo 3 armor (no Recon=3, no Bungie chest=8).
-        static const unsigned char kHelmets[] = {0, 1, 2, 4, 5, 6, 7, 8, 9, 10};
-        static const unsigned char kShoulders[] = {0, 1, 2, 4, 5, 6, 7};
-        static const unsigned char kChests[] = {0, 1, 2, 4, 5, 6, 7};
         if (!getenv("HALO3_SCENARIO")) {
             a.model_choice = 0;
+            bot_apply_armor_set(&a, number);
             unsigned int seed = ((unsigned int)(number + 1) * 2654435761u) ^ ((unsigned int)time(nullptr) * 2246822519u);
-            a.model_permutations[0][0] = kHelmets[seed % (sizeof(kHelmets) / sizeof(kHelmets[0]))];
-            unsigned char lsh = kShoulders[(seed >> 5) % (sizeof(kShoulders) / sizeof(kShoulders[0]))];
-            unsigned char rsh = ((seed >> 11) % 5 < 3)
-                                    ? lsh
-                                    : kShoulders[(seed >> 13) % (sizeof(kShoulders) / sizeof(kShoulders[0]))];
-            a.model_permutations[0][1] = lsh;
-            a.model_permutations[0][2] = rsh;
-            a.model_permutations[0][3] = kChests[(seed >> 18) % (sizeof(kChests) / sizeof(kChests[0]))];
             a.primary_color = (signed char)((seed >> 2) % 30);
             a.secondary_color = (signed char)(((seed >> 9) + 7) % 30);
             a.tertiary_color = (signed char)(((seed >> 16) + 13) % 30);
         } else {
             a.model_choice = number % 2;
+            bot_apply_armor_set(&a, number / 2);
             a.primary_color = (number * 3 + 2) % 30;
             a.secondary_color = (number + 9) % 30;
         }

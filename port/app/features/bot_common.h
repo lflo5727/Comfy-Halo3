@@ -14,6 +14,7 @@
 #include "game/game_state_accessors.h"
 #include "game/game_time.h"
 #include "game/game_time_types.h"
+#include "game/player_configuration.h"
 #include "game/player_data.h"
 #include "game/player_mapping_inline.h"
 #include "game/player_types.h"
@@ -50,6 +51,49 @@
         _bot_buf[_bot_n] = '\0'; \
         port_write_error(_bot_buf); \
     } while (0)
+
+struct bot_armor_set
+{
+    unsigned char helmet;
+    unsigned char left_shoulder;
+    unsigned char right_shoulder;
+    unsigned char body;
+};
+
+// Apply a complete armor set to a bot. The set slot counts complete sets for the
+// bot's model: 7 Spartan sets or 5 Elite sets. Bots bypass profile unlock checks,
+// so every complete set is available. Each region uses its own permutation index
+// because some sets do not share an index across helmet, shoulders and body.
+static inline void bot_apply_armor_set(s_player_appearance *appearance, int set_slot)
+{
+    static const struct bot_armor_set k_spartan_sets[] = {
+        {0, 0, 0, 0}, // Mark VI
+        {1, 1, 1, 1}, // CQB
+        {2, 2, 2, 2}, // EVA
+        {3, 3, 3, 3}, // Recon
+        {4, 4, 4, 5}, // EOD
+        {5, 5, 5, 4}, // Hayabusa
+        {7, 7, 7, 6}, // Scout
+    };
+    static const struct bot_armor_set k_elite_sets[] = {
+        {0, 0, 0, 0}, // Combat
+        {1, 1, 1, 1}, // Assault
+        {2, 2, 2, 2}, // Flight
+        {3, 3, 3, 3}, // Ascetic
+        {4, 4, 4, 4}, // Commando
+    };
+    int model = appearance->model_choice == 1 ? 1 : 0;
+    const struct bot_armor_set *sets = model ? k_elite_sets : k_spartan_sets;
+    int count = model ? (int)(sizeof(k_elite_sets) / sizeof(k_elite_sets[0]))
+                      : (int)(sizeof(k_spartan_sets) / sizeof(k_spartan_sets[0]));
+    if (set_slot < 0)
+        set_slot = 0;
+    const struct bot_armor_set *set = &sets[set_slot % count];
+    appearance->model_permutations[model][0] = set->helmet;
+    appearance->model_permutations[model][1] = set->left_shoulder;
+    appearance->model_permutations[model][2] = set->right_shoulder;
+    appearance->model_permutations[model][3] = set->body;
+}
 
 static inline object_datum *bot_get_object_datum(long object_index)
 {
