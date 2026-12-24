@@ -871,7 +871,7 @@ static const char *external_disc_path(const char *disc) {
 static int bundled_performance_pack(char *out, size_t cap) {
     char p[PATH_CAP];
     if (!join_path(p, sizeof(p), g_cfg.bin_dir, "halo3_shaders_performance.pack")) return 0;
-    if (shader_pack_abi(p) != XE_ABI_VERSION) return 0;
+    if (shader_pack_abi(p) != SHADER_PACK_VERSION) return 0;
     if (out && cap) snprintf(out, cap, "%s", p);
     return 1;
 }

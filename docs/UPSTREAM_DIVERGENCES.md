@@ -6,7 +6,7 @@ This file tracks the changes in Comfy Halo 3 that differ from upstream
 ## Current upstream baseline
 
 - Upstream version: **v0.11.4**
-- Fork release: **v0.11.4-comfy.1**
+- Fork release: **v0.11.4-comfy.2**
 - Upstream remote: `upstream` (`git@github.com:summers-aaron/halo-3.git`)
 - Base commit: `fd01065` (`Release v0.11.3`, 2026-12-11)
 - Note: the local upstream tags `v0.11.4` through `v0.13.2` all point to
@@ -14,9 +14,30 @@ This file tracks the changes in Comfy Halo 3 that differ from upstream
 
 ## Fork divergences
 
+### Bundled Performance shader pack
+
+- Release: `v0.11.4-comfy.2`
+- Files:
+  - `port/packaging/launcher_linux.c`
+  - `port/packaging/launcher_windows.c`
+  - `port/packaging/android/assets/pipeline_keys.v2.659e4e0d.bin`
+  - `port/packaging/android/assets/menu_pipeline_keys.v2.659e4e0d.bin`
+  - Release input (not tracked): `tmp/work/performance-shaders/halo3_shaders_performance.pack`
+- What changed: the release bundles the upstream v0.11.4 v2 Performance shader
+  pack (43,552 shaders, 452 modules, 10,392 retail microcode entries, table
+  CRC `659e4e0d`) instead of the v3 ABI 5 Xenos pack that `v0.11.4-comfy.1`
+  shipped. `bundled_performance_pack()` checks `SHADER_PACK_VERSION` (v2)
+  again in both launchers.
+- Why: the v3 Xenos pack forced translated Xbox 360 shaders on every GPU. On
+  Steam Deck (Mesa/RADV) the HUD did not draw. Upstream uses the v2 Performance
+  pack by default.
+- Sync action: keep the v2 Performance pack as the release build input and keep
+  the v2 check in `bundled_performance_pack()`. Keep Original/Xbox 360 shaders
+  as the separate managed pack compiled from the disc.
+
 ### Fork release installer target
 
-- Release: `v0.11.4-comfy.1`
+- Release: `v0.11.4-comfy.2`
 - Files: `port/packaging/install-linux.sh`
 - What changed: the Linux installer downloads releases from
   `lflo5727/Comfy-Halo3` instead of upstream `summers-aaron/halo-3`.

@@ -1006,7 +1006,7 @@ static const wchar_t *external_disc_path(const wchar_t *disc) {
 static int bundled_performance_pack(wchar_t *out, size_t cap) {
     wchar_t p[PATH_CAP];
     if (!join_path(p, PATH_CAP, g_cfg.bin_dir, L"halo3_shaders_performance.pack")) return 0;
-    if (shader_pack_abi(p) != XE_ABI_VERSION) return 0;
+    if (shader_pack_abi(p) != SHADER_PACK_VERSION) return 0;
     if (out && cap) {
         if (wcslen(p) >= cap) return 0;
         wcscpy(out, p);
